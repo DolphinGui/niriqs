@@ -1,0 +1,3 @@
+module mtx.Niriqs
+prefer :/qt/qml/mtx/Niriqs/
+typeinfo mtx_Niriqs.qmltypes
