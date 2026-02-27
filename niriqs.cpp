@@ -1,43 +1,60 @@
 #include "niriqs.hpp"
 
-#include "asio/awaitable.hpp"
 #include "events.hpp"
 #include "qtmetamacros.h"
-#include <asio/buffer.hpp>
-#include <asio/co_spawn.hpp>
-#include <asio/defer.hpp>
-#include <asio/detached.hpp>
-#include <asio/read_until.hpp>
-#include <asio/use_awaitable.hpp>
-#include <asio/write.hpp>
-#include <fstream>
+#include <fcntl.h>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <unistd.h>
+#include <unistdio.h>
 
-asio::awaitable<void> Niriqs::listen_events() {
+void getline(int sock, std::string &buffer) {
+  buffer.resize(256);
+  int readlen = 0;
+  while (true) {
+    int r = read(sock, buffer.data() + readlen, buffer.size() - readlen);
+    if (r < 0)
+      throw std::runtime_error("Failed to read socket");
+    readlen += r;
+    if (r < buffer.size()) {
+      break;
+    }
+    buffer.resize(buffer.size() * 2);
+  };
+  buffer.resize(readlen);
+}
+
+void post(int sock, std::string_view req) {
+  int writelen = 0;
+  do {
+    int i = write(sock, req.data() + writelen, req.size() - writelen);
+    if (i < 0)
+      throw std::runtime_error("Failed to write to socket");
+    writelen += i;
+  } while (writelen < req.size());
+}
+
+void Niriqs::listen_events() {
+  using namespace std::string_view_literals;
   std::string buf;
   buf.reserve(256);
-  emit titleChanged("Titletitle");
   std::ofstream log("/tmp/niriqs.log");
 
-  co_await asio::async_write(eventstream, asio::buffer("\"EventStream\""),
-                             asio::use_awaitable);
-  log << "Starting eventstream\n";
+  log << "sending eventstream" << std::endl;
+  post(events, "\"EventStream\"");
+  getline(events, buf);
+  log << "Got event: " << buf << std::endl;
+
   for (;;) {
-    co_await asio::async_read_until(eventstream, asio::dynamic_buffer(buf),
-                                    '\n', asio::use_awaitable);
-    log << "Got event: " << buf;
+    getline(events, buf);
     auto event = parse_event(buf);
     if (auto _ = std::get_if<WindowFocus>(&event)) {
-      buf.clear();
-      Socket s(context);
-      s.open();
-      s.connect(eventstream.local_endpoint());
-      co_await asio::async_write(s, asio::buffer("\"FocusedWindow\""),
-                                 asio::use_awaitable);
-      co_await asio::async_read_until(s, asio::dynamic_buffer(buf), '\n',
-                                      asio::use_awaitable);
+      int ts = open(std::getenv("NIRI_SOCKET"), 0);
+      post(ts, "\"FocusedWindow\"");
+      getline(ts, buf);
+      close(ts);
       auto a = parse_response<FocusResponse>(buf);
       if (!a.has_value())
         continue;
@@ -46,34 +63,32 @@ asio::awaitable<void> Niriqs::listen_events() {
   }
 }
 
-Niriqs::Niriqs(QObject *parent)
-    : QObject(parent), eventstream(this->context), requests(this->context) {
+Niriqs::Niriqs(QObject *parent) : QObject(parent) {
   log = std::ofstream("/tmp/niriqs0.log");
   auto socket_path = std::getenv("NIRI_SOCKET");
   if (!socket_path)
     throw std::runtime_error("Could not find niri socket");
+  events = open(socket_path, 0);
+  if (events < 0)
+    throw std::runtime_error("Could not open event socket");
+  actions = open(socket_path, 0);
+  if (actions < 0)
+    throw std::runtime_error("Could not open action socket");
+
   log << "opening socket of path " << socket_path << '\n';
   log.flush();
-  eventstream.open();
-  eventstream.connect(socket_path);
-  requests.open();
-  requests.connect(socket_path);
+
   emit titleChanged("Niri quickshell");
-  worker = std::jthread([this] {
-    asio::co_spawn(context, listen_events(), asio::detached);
-    this->context.run();
-  });
+  worker = std::jthread([this] { listen_events(); });
 }
 
-Niriqs::~Niriqs() { this->context.stop(); }
+Niriqs::~Niriqs() = default;
 
 Q_INVOKABLE void Niriqs::quit() {
   log << "Quit requested\n";
-  asio::defer(this->context, [this] {
-    std::string msg = R"({"Action":{"Quit":{"skip_confirmation":true}}})"
-                      "\n";
-    asio::write(this->requests, asio::buffer(msg));
-  });
+  using namespace std::string_view_literals;
+  constexpr auto quit = R"({"Action":{"Quit":{"skip_confirmation":true}}})"sv;
+  write(actions, quit.data(), quit.size());
 }
 
 Q_INVOKABLE void Niriqs::spawn(QVector<QString>) {

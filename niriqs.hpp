@@ -5,13 +5,9 @@
 
 #include <QQmlEngineExtensionPlugin>
 #include <QtQmlIntegration/qqmlintegration.h>
-#include <asio/awaitable.hpp>
-#include <asio/io_context.hpp>
-#include <asio/local/stream_protocol.hpp>
 #include <fstream>
 #include <thread>
 
-using Socket = asio::local::stream_protocol::socket;
 class Niriqs : public QObject {
   Q_OBJECT
   Q_PROPERTY(QString title MEMBER _title NOTIFY titleChanged)
@@ -31,14 +27,11 @@ signals:
   void notify(QString message);
 
 private:
-  asio::awaitable<void> listen_events();
+  void listen_events();
 
   QString _title;
   QString _notif;
-  std::jthread worker;
-  asio::io_context context;
-  Socket eventstream, requests;
-  std::mutex lock;
+  int events, actions;
   std::ofstream log;
+  std::jthread worker;
 };
-
