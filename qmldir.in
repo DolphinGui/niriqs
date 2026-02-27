@@ -1,4 +1,0 @@
-module mtx.Niri
-prefer :/qt/qml/mtx/Niri/
-typeinfo mtx_Niri.qmltypes
-plugin niriqs ../../../lib/

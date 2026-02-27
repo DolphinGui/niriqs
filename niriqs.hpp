@@ -42,8 +42,3 @@ private:
   std::ofstream log;
 };
 
-class NiriqsPlugin : public QQmlEngineExtensionPlugin {
-  Q_OBJECT
-  Q_PLUGIN_METADATA(IID "mtx.NiriqsPlugin" FILE "@metadata_file@")
-  void initializeEngine(QQmlEngine *engine, const char *uri) override;
-};
