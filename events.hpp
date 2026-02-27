@@ -19,7 +19,10 @@ inline Event parse_event(std::string const &s) {
   using js = nlohmann::json;
   auto json = js::parse(s);
   if (auto e = json["WindowFocusChanged"]; !e.is_null()) {
-    return {WindowFocus{.id = e["id"]}};
+    if (!e["id"].is_number())
+      return {WindowFocus{.id = std::nullopt}};
+    else
+      return {WindowFocus{.id = e["id"]}};
   }
   return {};
 }

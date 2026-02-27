@@ -5,8 +5,6 @@
 
 #include <QQmlEngineExtensionPlugin>
 #include <QtQmlIntegration/qqmlintegration.h>
-#include <fstream>
-#include <thread>
 
 class Niriqs : public QObject {
   Q_OBJECT
@@ -26,12 +24,13 @@ signals:
   void titleChanged(QString title);
   void notify(QString message);
 
-private:
-  void listen_events();
+private slots:
+  void poll();
 
+private:
+  void send_title(QString s);
   QString _title;
   QString _notif;
-  int events, actions;
-  std::ofstream log;
-  std::jthread worker;
+  struct Internal;
+  std::unique_ptr<Internal> s;
 };
