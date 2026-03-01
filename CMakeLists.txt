@@ -18,6 +18,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(nlohmann_json)
 
 find_package(Threads REQUIRED)
+enable_testing()
 
 qt_standard_project_setup()
 
@@ -31,10 +32,19 @@ qt_add_qml_module(NiriQS
         niriqs.cpp
 )
 
+
 target_link_libraries(
     NiriQS
     PRIVATE Qt6::Core Qt6::Quick Qt6::Qml nlohmann_json Threads::Threads
 )
+
+add_executable(event_tests event_tests.cpp)
+
+target_link_libraries(
+    event_tests
+    PRIVATE nlohmann_json
+)
+add_test(NAME test_events COMMAND event_tests)
 
 install(
     TARGETS NiriQS NiriQSPlugin
@@ -45,3 +55,5 @@ install(
     FILES ${CMAKE_BINARY_DIR}/qmldir ${CMAKE_BINARY_DIR}/NiriQS.qmltypes
     DESTINATION ${QT6_INSTALL_QML}/mtx/NiriQS
 )
+
+

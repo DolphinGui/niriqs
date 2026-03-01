@@ -36,6 +36,8 @@ parse_response<FocusResponse>(std::string const &s) {
   auto json = js::parse(s);
   if (auto e = json["Ok"]; !e.is_null()) {
     auto window = e["FocusedWindow"];
+    if (window.is_null())
+      return {};
     uint32_t id = window["id"];
     std::string title = window["title"];
     std::string app_id = window["app_id"];
