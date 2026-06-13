@@ -1,4 +1,4 @@
 CompileFlags:
   CompilationDatabase: build/mtx/NiriQS
   Remove:
-    - -mmno-direct-extern-access
+    - -mno-direct-extern-access

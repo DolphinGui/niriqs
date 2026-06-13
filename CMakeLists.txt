@@ -17,7 +17,6 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-find_package(Threads REQUIRED)
 enable_testing()
 
 qt_standard_project_setup()
@@ -35,7 +34,7 @@ qt_add_qml_module(NiriQS
 
 target_link_libraries(
     NiriQS
-    PRIVATE Qt6::Core Qt6::Quick Qt6::Qml nlohmann_json Threads::Threads
+    PRIVATE Qt6::Core Qt6::Quick Qt6::Qml nlohmann_json fmt
 )
 
 add_executable(event_tests event_tests.cpp)

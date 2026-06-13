@@ -9,12 +9,11 @@
 #include <asio/read_until.hpp>
 #include <asio/strand.hpp>
 #include <chrono>
-#include <fstream>
+#include <fmt/format.h>
 #include <optional>
 #include <qchronotimer.h>
 #include <stdexcept>
 #include <string>
-#include <thread>
 
 #include <asio.hpp>
 
@@ -26,24 +25,29 @@ struct Niriqs::Internal {
   using Strand = asio::strand<
       asio::io_context::basic_executor_type<std::allocator<void>, 0>>;
   Strand action_strand;
-  std::ofstream log0, log1;
+  FILE *logfile = nullptr;
   QChronoTimer timer;
 
   Internal(QObject *parent)
       : actions(context), events(context),
         action_strand(asio::make_strand(context)), timer(parent) {
-    auto enable = std::string_view(std::getenv("NIRIQS_LOG"));
-    if (!enable.empty()) {
-      log0.open("/tmp/niriqs0.log");
-      log1.open("/tmp/niriqs1.log");
+    auto enable = std::getenv("NIRIQS_LOG");
+    if (!enable) {
+      fopen("/tmp/niriqs.log", "w");
     }
+  }
+
+  template <typename... Args>
+  void dbg(fmt::format_string<Args...> str, Args... args) {
+    if (logfile)
+      fmt::println(logfile, str, std::forward<Args>(args)...);
   }
 
   asio::awaitable<void> listen(Niriqs *n) {
     using namespace asio;
     streambuf buf;
     std::istream is(&buf);
-    log1 << "starting event stream" << std::endl;
+    dbg("Starting event stream");
     co_await async_write(events, buffer("\"EventStream\"\n"), transfer_all());
     std::string line;
     line.reserve(256);
@@ -62,8 +66,7 @@ struct Niriqs::Internal {
         }
 
       } catch (nlohmann::json::parse_error const &e) {
-        log1 << "Json parsing \"" << line << "\" error: " << e.what()
-             << std::endl;
+        dbg("Json parsing error \"{}\" error: {}", line, e.what());
       }
     }
   }
@@ -72,42 +75,39 @@ struct Niriqs::Internal {
     using namespace asio;
     using namespace chrono;
     // for some reason niri needs a little time to wake up
-    auto start = steady_clock::now();
     std::string line;
     for (;;) {
       try {
-        auto time = steady_clock::now() - start;
-        log1 << "polling title" << std::endl;
+        dbg("Polling title");
         line = co_await request("\"FocusedWindow\"\n");
-        log1 << "got response " << line << std::endl;
+        dbg("Got response: {}", line);
         auto a = parse_response<FocusResponse>(line);
         if (!a.has_value()) {
-          log1 << "No title" << std::endl;
+          dbg("No title");
           n->send_title("Niri");
         } else {
-          log1 << duration_cast<seconds>(time) << ": got title " << a->title
-               << std::endl;
+          dbg("Got title {}", a->title);
           n->send_title(QString::fromStdString(a->title));
         }
         steady_timer t(context, milliseconds(100));
         co_await t.async_wait();
       } catch (...) {
-        log1 << "Json parsing \"" << line << "\" error" << std::endl;
+        dbg("Json parsing error \"{}\"", line);
       }
     }
   }
 
   asio::awaitable<std::string> request(std::string req) {
     co_await asio::dispatch(action_strand, asio::use_awaitable);
-    log1 << "writing " << req << std::endl;
+    dbg("Writing {}", req);
     co_await async_write(actions, asio::buffer(req), asio::transfer_all());
-    log1 << "reading response" << std::endl;
+    dbg("Reading response");
     co_await async_read_until(actions, action_buf, '\n');
     std::istream is(&action_buf);
     std::string result;
     result.reserve(50);
     std::getline(is, result);
-    log1 << "response: " << result << std::endl;
+    dbg("Read response: {}", result);
     co_return result;
   }
 
@@ -129,15 +129,15 @@ Niriqs::Niriqs(QObject *parent) : QObject(parent) {
   if (!socket_path)
     throw std::runtime_error("Could not find niri socket");
   s = std::make_unique<Internal>(this);
-  s->log0 << "connecting to " << socket_path << std::endl;
+  s->dbg("Connecting to {}", socket_path);
   asio::co_spawn(s->context, s->start(this, socket_path), asio::detached);
   connect(&s->timer, &QChronoTimer::timeout, this, &Niriqs::poll);
-  s->log0 << "attached timer" << std::endl;
+  s->dbg("Attached timer");
   using namespace std::chrono_literals;
   s->timer.setInterval(1ms);
   s->timer.start();
   send_title("Niri Quickshell");
-  s->log0 << "done with construction" << std::endl;
+  s->dbg("Done with construction");
 }
 
 Niriqs::~Niriqs() = default;
@@ -152,7 +152,7 @@ void Niriqs::send_title(QString str) {
 void Niriqs::poll() { this->s->context.poll(); }
 
 Q_INVOKABLE void Niriqs::quit() {
-  s->log0 << "Quit requested\n";
+  s->dbg("Quit requested");
   using namespace std::string_view_literals;
   constexpr auto quit = R"({"Action":{"Quit":{"skip_confirmation":true}}})"
                         "\n"sv;
