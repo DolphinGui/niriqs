@@ -69,23 +69,6 @@ struct Niriqs::Internal {
     }
   }
 
-  asio::awaitable<void> poll_title(Niriqs *n) {
-    using namespace asio;
-    using namespace chrono;
-    // for some reason niri needs a little time to wake up
-    std::string line;
-    for (;;) {
-      try {
-        dbg("Polling title");
-        co_await send("\"FocusedWindow\"\n");
-        steady_timer t(context, milliseconds(300));
-        co_await t.async_wait();
-      } catch (...) {
-        dbg("Json parsing error \"{}\"", line);
-      }
-    }
-  }
-
   [[nodiscard]]
   asio::awaitable<void> send(std::string_view req) {
     dbg("Sent {}", req);
@@ -124,8 +107,7 @@ struct Niriqs::Internal {
     if (!events.is_open())
       throw std::runtime_error("Could not open events socket");
 
-    // asio::co_spawn(context, listen(n), asio::detached);
-    asio::co_spawn(context, poll_title(n), asio::detached);
+    asio::co_spawn(context, listen(n), asio::detached);
     asio::co_spawn(context, listen_responses(n), asio::detached);
   }
 };
