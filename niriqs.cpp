@@ -11,11 +11,16 @@
 #include <chrono>
 #include <fmt/format.h>
 #include <optional>
+#include <print>
 #include <qchronotimer.h>
 #include <stdexcept>
 #include <string>
 
 #include <asio.hpp>
+
+template <class... Ts> struct overloads : Ts... {
+  using Ts::operator()...;
+};
 
 struct Niriqs::Internal {
   using Socket = asio::local::stream_protocol::socket;
@@ -31,10 +36,7 @@ struct Niriqs::Internal {
   Internal(QObject *parent)
       : actions(context), events(context),
         action_strand(asio::make_strand(context)), timer(parent) {
-    auto enable = std::getenv("NIRIQS_LOG");
-    if (!enable) {
-      fopen("/tmp/niriqs.log", "w");
-    }
+    logfile = fopen("/tmp/niriqs.log", "w");
   }
 
   template <typename... Args>
@@ -58,11 +60,7 @@ struct Niriqs::Internal {
         std::getline(is, line);
         auto event = parse_event(line);
         if (std::get_if<WindowFocus>(&event)) {
-          auto focus = co_await request("\"FocusedWindow\"\n");
-          auto a = parse_response<FocusResponse>(focus);
-          if (!a.has_value())
-            continue;
-          n->send_title(QString::fromStdString(a->title));
+          co_await send("\"FocusedWindow\"\n");
         }
 
       } catch (nlohmann::json::parse_error const &e) {
@@ -71,7 +69,7 @@ struct Niriqs::Internal {
     }
   }
 
-  asio::awaitable<void> listen_title(Niriqs *n) {
+  asio::awaitable<void> poll_title(Niriqs *n) {
     using namespace asio;
     using namespace chrono;
     // for some reason niri needs a little time to wake up
@@ -79,17 +77,8 @@ struct Niriqs::Internal {
     for (;;) {
       try {
         dbg("Polling title");
-        line = co_await request("\"FocusedWindow\"\n");
-        dbg("Got response: {}", line);
-        auto a = parse_response<FocusResponse>(line);
-        if (!a.has_value()) {
-          dbg("No title");
-          n->send_title("Niri");
-        } else {
-          dbg("Got title {}", a->title);
-          n->send_title(QString::fromStdString(a->title));
-        }
-        steady_timer t(context, milliseconds(100));
+        co_await send("\"FocusedWindow\"\n");
+        steady_timer t(context, milliseconds(300));
         co_await t.async_wait();
       } catch (...) {
         dbg("Json parsing error \"{}\"", line);
@@ -97,18 +86,34 @@ struct Niriqs::Internal {
     }
   }
 
-  asio::awaitable<std::string> request(std::string req) {
-    co_await asio::dispatch(action_strand, asio::use_awaitable);
-    dbg("Writing {}", req);
+  [[nodiscard]]
+  asio::awaitable<void> send(std::string_view req) {
+    dbg("Sent {}", req);
     co_await async_write(actions, asio::buffer(req), asio::transfer_all());
-    dbg("Reading response");
-    co_await async_read_until(actions, action_buf, '\n');
-    std::istream is(&action_buf);
-    std::string result;
-    result.reserve(50);
-    std::getline(is, result);
-    dbg("Read response: {}", result);
-    co_return result;
+  }
+
+  asio::awaitable<void> listen_responses(Niriqs *n) {
+    using namespace asio;
+    using namespace chrono;
+    // for some reason niri needs a little time to wake up
+    std::string line;
+    for (;;) {
+      auto len = co_await async_read_until(actions, action_buf, '\n');
+      std::istream is(&action_buf);
+      std::string result;
+      result.reserve(len);
+      std::getline(is, result);
+      auto response = parse_response(result);
+      const auto visitor = overloads{
+          [&](std::monostate) { dbg("Unknown response: {}", result); },
+          [&](FocusResponse const &f) {
+            if (f.null)
+              n->send_title(QString());
+            else
+              n->send_title(QString::fromStdString(f.title));
+          }};
+      std::visit(visitor, response);
+    }
   }
 
   asio::awaitable<void> start(Niriqs *n, const char *path) {
@@ -120,7 +125,8 @@ struct Niriqs::Internal {
       throw std::runtime_error("Could not open events socket");
 
     // asio::co_spawn(context, listen(n), asio::detached);
-    asio::co_spawn(context, listen_title(n), asio::detached);
+    asio::co_spawn(context, poll_title(n), asio::detached);
+    asio::co_spawn(context, listen_responses(n), asio::detached);
   }
 };
 
@@ -156,7 +162,7 @@ Q_INVOKABLE void Niriqs::quit() {
   using namespace std::string_view_literals;
   constexpr auto quit = R"({"Action":{"Quit":{"skip_confirmation":true}}})"
                         "\n"sv;
-  asio::co_spawn(s->context, s->request(std::string(quit)), asio::use_future);
+  asio::co_spawn(s->context, s->send(quit), asio::use_future);
 }
 
 Q_INVOKABLE void Niriqs::spawn(QVector<QString>) {

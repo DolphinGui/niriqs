@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <print>
 #include <variant>
 
 struct WindowFocus {
@@ -11,11 +12,14 @@ struct WindowFocus {
 struct FocusResponse {
   uint32_t id, pid, workspace_id;
   std::string title, app_id;
+  bool null = false;
 };
 
 using Event = std::variant<std::monostate, WindowFocus>;
 
-inline Event parse_event(std::string const &s) {
+using Response = std::variant<std::monostate, FocusResponse>;
+
+inline Event parse_event(std::string_view s) {
   using js = nlohmann::json;
   auto json = js::parse(s);
   if (auto e = json["WindowFocusChanged"]; !e.is_null()) {
@@ -27,17 +31,20 @@ inline Event parse_event(std::string const &s) {
   return {};
 }
 
-template <typename T> std::optional<T> parse_response(std::string const &);
-
-template <>
-inline std::optional<FocusResponse>
-parse_response<FocusResponse>(std::string const &s) {
+inline Response parse_response(std::string_view s) {
   using js = nlohmann::json;
   auto json = js::parse(s);
-  if (auto e = json["Ok"]; !e.is_null()) {
+  auto e = json["Ok"];
+  if (e.is_null()) {
+    std::println(stderr, "ok null");
+    return {};
+  }
+  if (e.contains("FocusedWindow")) {
     auto window = e["FocusedWindow"];
-    if (window.is_null())
-      return {};
+    if (window.is_null()) {
+      std::println(stderr, "window null");
+      return {FocusResponse{.null = true}};
+    }
     uint32_t id = window["id"];
     std::string title = window["title"];
     std::string app_id = window["app_id"];
@@ -45,6 +52,7 @@ parse_response<FocusResponse>(std::string const &s) {
     uint32_t workspace_id = window["workspace_id"];
     return {FocusResponse{id, pid, workspace_id, std::move(title),
                           std::move(app_id)}};
+  } else {
+    return {};
   }
-  return {};
 }
