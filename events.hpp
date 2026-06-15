@@ -56,3 +56,9 @@ inline Response parse_response(std::string_view s) {
     return {};
   }
 }
+
+inline std::string ActionSpawnSh(std::string cmd) {
+  return std::format(R"({{"Action":{{"SpawnSh":{{"command":"{}"}}}}}})"
+                     "\n",
+                     cmd);
+}

@@ -5,13 +5,17 @@
 #include <QChronoTimer>
 #include <asio/co_spawn.hpp>
 #include <asio/completion_condition.hpp>
+#include <asio/dispatch.hpp>
 #include <asio/local/stream_protocol.hpp>
 #include <asio/read_until.hpp>
+#include <asio/steady_timer.hpp>
 #include <asio/strand.hpp>
+#include <bits/fs_fwd.h>
 #include <chrono>
+#include <cstdio>
+#include <filesystem>
 #include <fmt/format.h>
-#include <optional>
-#include <print>
+#include <fstream>
 #include <qchronotimer.h>
 #include <stdexcept>
 #include <string>
@@ -37,12 +41,16 @@ struct Niriqs::Internal {
       : actions(context), events(context),
         action_strand(asio::make_strand(context)), timer(parent) {
     logfile = fopen("/tmp/niriqs.log", "w");
+    fprintf(logfile, "fdsafe\n");
+    fflush(logfile);
   }
 
   template <typename... Args>
   void dbg(fmt::format_string<Args...> str, Args... args) {
-    if (logfile)
+    if (logfile) {
       fmt::println(logfile, str, std::forward<Args>(args)...);
+      fflush(logfile);
+    }
   }
 
   asio::awaitable<void> listen(Niriqs *n) {
@@ -60,7 +68,7 @@ struct Niriqs::Internal {
         std::getline(is, line);
         auto event = parse_event(line);
         if (std::get_if<WindowFocus>(&event)) {
-          co_await send("\"FocusedWindow\"\n");
+          co_await send("\"FocusedWindow\"");
         }
 
       } catch (nlohmann::json::parse_error const &e) {
@@ -70,8 +78,10 @@ struct Niriqs::Internal {
   }
 
   [[nodiscard]]
-  asio::awaitable<void> send(std::string_view req) {
+  asio::awaitable<void> send(std::string req) {
     dbg("Sent {}", req);
+    req += ('\n');
+    co_await asio::dispatch(action_strand);
     co_await async_write(actions, asio::buffer(req), asio::transfer_all());
   }
 
@@ -86,6 +96,7 @@ struct Niriqs::Internal {
       std::string result;
       result.reserve(len);
       std::getline(is, result);
+      dbg("got response {}", result);
       auto response = parse_response(result);
       const auto visitor = overloads{
           [&](std::monostate) { dbg("Unknown response: {}", result); },
@@ -109,6 +120,37 @@ struct Niriqs::Internal {
 
     asio::co_spawn(context, listen(n), asio::detached);
     asio::co_spawn(context, listen_responses(n), asio::detached);
+    asio::co_spawn(context, run_startup(), asio::detached);
+  }
+
+  asio::awaitable<void> run_startup() {
+    using namespace std::chrono_literals;
+    asio::steady_timer timer(context);
+    timer.expires_after(1s);
+    co_await timer.async_wait();
+
+    namespace fs = std::filesystem;
+    fs::path cfg;
+    if (const char *cfg_dir = std::getenv("XDG_CONFIG_HOME")) {
+      cfg = cfg_dir;
+    } else {
+      const char *home = std::getenv("HOME");
+      cfg = home;
+      cfg /= ".config";
+    }
+    auto autorun = fs::absolute(cfg / "niriqs" / "autorun.txt");
+    if (!fs::exists(autorun)) {
+      dbg("No autorun file at {}", autorun.c_str());
+      co_return;
+    }
+    std::ifstream autorunf(autorun);
+    std::string line;
+    while (std::getline(autorunf, line)) {
+      if (line.empty())
+        continue;
+      dbg("Executing {}", line);
+      co_await send(ActionSpawnSh(line));
+    }
   }
 };
 
@@ -122,7 +164,7 @@ Niriqs::Niriqs(QObject *parent) : QObject(parent) {
   connect(&s->timer, &QChronoTimer::timeout, this, &Niriqs::poll);
   s->dbg("Attached timer");
   using namespace std::chrono_literals;
-  s->timer.setInterval(1ms);
+  s->timer.setInterval(10ms);
   s->timer.start();
   send_title("Niri Quickshell");
   s->dbg("Done with construction");
@@ -142,11 +184,15 @@ void Niriqs::poll() { this->s->context.poll(); }
 Q_INVOKABLE void Niriqs::quit() {
   s->dbg("Quit requested");
   using namespace std::string_view_literals;
-  constexpr auto quit = R"({"Action":{"Quit":{"skip_confirmation":true}}})"
-                        "\n"sv;
+  constexpr auto quit = R"({"Action":{"Quit":{"skip_confirmation":true}}})";
   asio::co_spawn(s->context, s->send(quit), asio::use_future);
 }
 
 Q_INVOKABLE void Niriqs::spawn(QVector<QString>) {
   // TODO
+}
+Q_INVOKABLE void Niriqs::spawn_sh(QString cmd) {
+  s->dbg("invoking {}", cmd.toStdString());
+  asio::co_spawn(s->context, s->send(ActionSpawnSh(cmd.toStdString())),
+                 asio::use_future);
 }

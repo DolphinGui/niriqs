@@ -19,6 +19,7 @@ public:
 
   Q_INVOKABLE void quit();
   Q_INVOKABLE void spawn(QVector<QString>);
+  Q_INVOKABLE void spawn_sh(QString);
 
 signals:
   void titleChanged(QString title);
