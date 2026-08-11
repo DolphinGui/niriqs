@@ -1,0 +1,9 @@
+{
+    "version": 4,
+    "vendor": {
+        "conan": {}
+    },
+    "include": [
+        "build/mtx/NiriQS/build/MinSizeRel/generators/CMakePresets.json"
+    ]
+}

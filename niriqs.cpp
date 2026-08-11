@@ -21,6 +21,7 @@
 #include <string>
 
 #include <asio.hpp>
+#include <variant>
 
 template <class... Ts> struct overloads : Ts... {
   using Ts::operator()...;
@@ -66,9 +67,19 @@ struct Niriqs::Internal {
         line.clear();
         co_await async_read_until(events, buf, '\n');
         std::getline(is, line);
+        dbg("Got line {}: ", line);
         auto event = parse_event(line);
         if (std::get_if<WindowFocus>(&event)) {
           co_await send("\"FocusedWindow\"");
+        } else if (auto w = std::get_if<WindowOpenedOrChanged>(&event)) {
+          n->send_title(QString::fromStdString(w->title));
+        } else if (auto ws = std::get_if<WindowsChanged>(&event)) {
+          for (auto const &w : *ws) {
+            if (w.is_focused) {
+              n->send_title(QString::fromStdString(w.title));
+              break;
+            }
+          }
         }
 
       } catch (nlohmann::json::parse_error const &e) {
